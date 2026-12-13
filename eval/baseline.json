@@ -1,0 +1,16 @@
+{
+  "ties_out": true,
+  "tie_error": 0.0,
+  "naive_usd": 3524.16,
+  "ledger_usd": 3254.58,
+  "invoice_usd": 3415.09,
+  "naive_error_pct": 3.19,
+  "explained_pct": 95.3,
+  "residual_usd": 160.51,
+  "residual_matches_dark_spend": true,
+  "waste_share_pct": 11.01,
+  "unattributed_pct": 9.12,
+  "max_attribution_error_usd": 0.0,
+  "calls": 125576,
+  "logical_requests": 120000
+}
