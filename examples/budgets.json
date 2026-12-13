@@ -1,0 +1,43 @@
+{
+  "_comment": [
+    "Monthly budgets in USD, per team.",
+    "",
+    "enforce defaults to false, and that is the important default. A hard cap",
+    "turns a finance problem into an outage, fires late in the month on",
+    "whichever team grew legitimately, and gets switched off permanently the",
+    "first time it pages somebody at 2am.",
+    "",
+    "The teams that should set enforce true are the ones where an overrun means",
+    "a runaway loop rather than real growth: eval harnesses, batch jobs,",
+    "anything with retries and no human waiting on the answer. platform below",
+    "is the example of that."
+  ],
+  "period": "monthly",
+  "currency": "USD",
+  "teams": [
+    {
+      "team": "search",
+      "monthly_usd": 2400,
+      "enforce": false,
+      "warn_at_pct": 80
+    },
+    {
+      "team": "support",
+      "monthly_usd": 500,
+      "enforce": false,
+      "warn_at_pct": 80
+    },
+    {
+      "team": "growth",
+      "monthly_usd": 300,
+      "enforce": false,
+      "warn_at_pct": 75
+    },
+    {
+      "team": "platform",
+      "monthly_usd": 250,
+      "enforce": true,
+      "warn_at_pct": 70
+    }
+  ]
+}
