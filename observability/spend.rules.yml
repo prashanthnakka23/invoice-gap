@@ -1,0 +1,130 @@
+# Prometheus rules for LLM spend.
+#
+# The ordering is the argument. Not one of the first three alerts is about
+# spending too much money. They are about not knowing where the money went,
+# which is the condition that makes every later cost conversation guesswork.
+#
+# A team that is 20% over budget has a problem somebody can see and discuss.
+# Spend that nobody can attribute, or that has no ledger row behind it at all,
+# is invisible until it arrives on an invoice six weeks later.
+
+groups:
+  - name: invoice-gap-recording
+    interval: 5m
+    rules:
+      - record: invoice_gap:run_age_seconds
+        expr: time() - invoice_gap_last_run_timestamp_seconds
+
+      - record: invoice_gap:team_budget_used_ratio
+        expr: |
+          invoice_gap_team_spend_usd
+            /
+          clamp_min(invoice_gap_team_budget_usd, 1)
+
+      # Gross error, not net. The net number is the one that lies: over- and
+      # undercounting cancel, and a dashboard can land within a few percent of
+      # the invoice while every component of it is badly wrong.
+      - record: invoice_gap:gross_error_usd
+        expr: sum by (job) (abs(invoice_gap_cause_usd))
+
+      - record: invoice_gap:gross_error_ratio
+        expr: |
+          invoice_gap:gross_error_usd
+            /
+          clamp_min(invoice_gap_spend_usd{source="ledger"}, 1)
+
+  - name: invoice-gap-alerting
+    rules:
+      # First, because it is the one that invalidates everything else.
+      - alert: SpendNotFullyExplained
+        expr: invoice_gap_explained_ratio < 0.90
+        for: 1h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "More than 10% of the invoice has no ledger rows behind it"
+          description: >
+            Something is spending money without writing to the ledger: a service
+            that was never instrumented, a console session, a batch job run by
+            hand. Every per-team number below this line is understated by an
+            unknown amount until it is found. Do not start a chargeback
+            conversation while this is firing.
+
+      - alert: SpendAttributionDegrading
+        expr: invoice_gap_unattributed_ratio > 0.15
+        for: 6h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of spend has no owning team"
+          description: >
+            Attribution is captured at call time and cannot be reconstructed
+            afterwards. This usually means a new service shipped without labels,
+            and every day it keeps firing is a day of spend that can never be
+            assigned to anyone.
+
+      - alert: SpendReportStale
+        expr: invoice_gap:run_age_seconds > 36 * 3600
+        for: 30m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Spend reconciliation has not run in 36h"
+          description: >
+            The textfile is stale, so the dashboard is showing an old number as
+            if it were current. A reconciliation that stopped running looks
+            exactly like a bill that stopped growing.
+
+      # Only now, money.
+      - alert: TeamOverEnforcedBudget
+        expr: invoice_gap:team_budget_used_ratio > 1
+        for: 15m
+        labels:
+          severity: ticket
+        annotations:
+          summary: "{{ $labels.team }} is over budget"
+          description: >
+            Deliberately a ticket and not a page. Nobody can fix a budget
+            overrun at 3am, and paging on one teaches people to silence the
+            whole rule group.
+
+      # Catches the runaway loop, which is the one case where spend really is
+      # an incident: a retry storm or a stuck eval job can put a month of budget
+      # through in an afternoon, and the monthly view will not show it until the
+      # money is gone.
+      - alert: WasteShareSpiking
+        expr: invoice_gap_waste_ratio > 0.25
+        for: 30m
+        labels:
+          severity: page
+        annotations:
+          summary: "A quarter of spend is buying nothing a user sees"
+          description: >
+            Retries, abandoned streams and filtered responses are normally
+            around a tenth of spend. At this level it is usually a retry loop
+            against a failing upstream, which costs money continuously and
+            produces no output at all.
+
+      # The quiet one. Net error near zero while gross error is large means the
+      # dashboard is right by coincidence and will stop being right the moment
+      # the traffic mix shifts.
+      - alert: DashboardRightByAccident
+        expr: |
+          invoice_gap:gross_error_ratio > 0.15
+            and
+          abs(
+            invoice_gap_spend_usd{source="naive"}
+              -
+            invoice_gap_spend_usd{source="ledger"}
+          ) / clamp_min(invoice_gap_spend_usd{source="ledger"}, 1) < 0.05
+        for: 2h
+        labels:
+          severity: ticket
+        annotations:
+          summary: "Cost dashboard is close to correct for the wrong reasons"
+          description: >
+            Over- and undercounting are currently cancelling out. The headline
+            number looks fine and the components are wrong by more than 15% of
+            spend. This stops being true as soon as the cache hit rate or the
+            retry rate moves, and then the dashboard is suddenly wrong with no
+            change having been made to it.
