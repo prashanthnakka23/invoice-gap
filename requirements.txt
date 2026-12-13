@@ -1,0 +1,11 @@
+# Nothing. On purpose.
+#
+# This is meant to run as a scheduled job in whatever image a platform team
+# already maintains, where adding a dependency means a ticket and a rebuild. A
+# cost report that cannot be installed does not get installed, and then nobody
+# finds out where the money went.
+#
+# CI asserts it: the build fails if anything under ledger/ imports outside the
+# standard library, so the claim cannot quietly stop being true.
+#
+# Dev tooling is in requirements-dev.txt and is not needed to run the report.

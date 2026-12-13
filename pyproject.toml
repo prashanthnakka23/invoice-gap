@@ -1,0 +1,19 @@
+# Lint config lives here so CI and a laptop disagree about nothing.
+
+[tool.ruff]
+line-length = 90
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "RUF"]
+ignore = [
+  "E501",    # line length is the formatter's job, not a build failure
+  "RUF001",  # the reports use typographic characters on purpose
+]
+
+[tool.ruff.lint.per-file-ignores]
+# These put sys.path.insert before their imports, because the package is meant
+# to be copied next to a job and run, not pip-installed.
+"ledger/cli.py" = ["E402"]
+"eval/cases.py" = ["E402"]
+"eval/simulate.py" = ["E402"]

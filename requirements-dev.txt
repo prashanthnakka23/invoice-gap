@@ -1,0 +1,4 @@
+# Needed to lint and to validate the Prometheus rules. Not needed to run the
+# reconciliation.
+pyyaml==6.0.2
+ruff==0.8.6
