@@ -1,0 +1,118 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # The README says 3.10+. Tested on both ends of that claim, because an
+        # f-string that only parses on 3.12 is exactly the bug this catches,
+        # and it already caught one during development.
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: dev tooling
+        run: pip install -r requirements-dev.txt
+
+      # Gate 1. The README claims zero runtime dependencies. This is what keeps
+      # that true: the moment somebody reaches for pandas in ledger/, the build
+      # fails here rather than in somebody else's job image weeks later.
+      - name: no runtime dependencies
+        run: make deps-check
+
+      - name: lint
+        run: ruff check ledger eval
+
+      # Gate 2. The hard invariants, which no amount of relocking the baseline
+      # can relax: the four causes sum to the gap exactly, the residual equals
+      # the spend the ledger genuinely cannot see rather than absorbing it, and
+      # per-team attribution survives the pipeline to the cent.
+      - name: eval invariants and no drift
+        run: python eval/cases.py --check
+
+      - name: eval, printed in full
+        run: python eval/cases.py
+
+      - name: generate the month
+        run: python eval/simulate.py
+
+      # Gate 3. Exit codes are the interface for a scheduled job, so they are
+      # asserted rather than assumed.
+      - name: enforced budget breach exits 1
+        run: |
+          if python ledger/cli.py --calls data/calls-2026-11.jsonl \
+               --invoice data/invoice-2026-11.json \
+               --budgets examples/budgets.json --no-color > /dev/null; then
+            echo "an enforced overrun exited 0; the gate does not gate"
+            exit 1
+          fi
+
+      - name: no budgets exits 0
+        run: |
+          python ledger/cli.py --calls data/calls-2026-11.jsonl \
+            --invoice data/invoice-2026-11.json --no-color > /dev/null
+
+      # Gate 4. An unknown model must refuse rather than bill at zero. A new
+      # model silently costing nothing is the easiest way to lose a five-figure
+      # line item, so the refusal is a tested behaviour and not a comment.
+      - name: an unknown model refuses rather than defaulting to zero
+        run: |
+          python - <<'PY'
+          import sys; sys.path.insert(0, "ledger")
+          from datetime import date
+          from pricing import UnknownModel, rate_for
+          try:
+              rate_for("model-nobody-added-to-the-price-book", date(2026, 11, 1))
+          except UnknownModel:
+              print("refused, as it should")
+          else:
+              print("an unknown model was priced; it would bill at zero")
+              sys.exit(1)
+          PY
+
+      # Gate 5. A zero budget with enforcement on is an outage scheduled for the
+      # first call of the month. It must be rejected at load time.
+      - name: a zero budget is rejected
+        run: |
+          python - <<'PY'
+          import json, sys, tempfile, pathlib
+          sys.path.insert(0, "ledger")
+          from budget import load_budgets
+          p = pathlib.Path(tempfile.mkdtemp()) / "b.json"
+          p.write_text(json.dumps({"teams": [
+              {"team": "x", "monthly_usd": 0, "enforce": True}]}))
+          try:
+              load_budgets(p)
+          except ValueError as e:
+              print("rejected:", e)
+          else:
+              print("a zero budget loaded; enforcement would deny every call")
+              sys.exit(1)
+          PY
+
+      - name: prometheus rules parse
+        run: |
+          python - <<'PY'
+          import yaml
+          d = yaml.safe_load(open("observability/spend.rules.yml"))
+          groups = d["groups"]
+          assert len(groups) == 2, groups
+          names = {r.get("alert") for g in groups for r in g["rules"]}
+          for required in ("SpendNotFullyExplained", "DashboardRightByAccident"):
+              assert required in names, (required, names)
+          for g in groups:
+              for r in g["rules"]:
+                  assert "expr" in r and r["expr"].strip(), r
+          print(f"{sum(len(g['rules']) for g in groups)} rules ok")
+          PY
